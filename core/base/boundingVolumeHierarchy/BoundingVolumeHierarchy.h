@@ -7,6 +7,9 @@
 /// Based on implementation described in Physically Based Rendering:
 /// From Theory to Implementation by Matt Pharr, Wenzel Jakob and
 /// Greg Humphreys.
+///
+/// The hierarchy also supports closest point queries, for arbitrary simplices
+/// (see getClosestCell()).
 
 #pragma once
 
@@ -14,9 +17,11 @@
 #include <Geometry.h>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <memory>
 #include <stack>
+#include <utility>
 #include <vector>
 
 namespace ttk {
@@ -103,6 +108,26 @@ namespace ttk {
       this->nodes = buildTree(triangles, 0, nTriangles);
     }
 
+    /**
+     * @brief Build the hierarchy for a list of simplices, possibly of different
+     * dimensions (vertices, edges, triangles, tetrahedra).
+     *
+     * @param[in] coords Vertex coordinates
+     * @param[in] connectivityList Vertices of the cells
+     * @param[in] offsets Position of the first vertex of each cell in \p
+     * connectivityList (size: \p nCells + 1)
+     * @param[in] nCells Number of cells (at least 1)
+     */
+    BoundingVolumeHierarchy(const float *coords,
+                            const IT *connectivityList,
+                            const IT *offsets,
+                            const size_t &nCells) {
+      std::vector<Triangle> cells;
+      buildTriangleList(cells, coords, connectivityList, nCells, offsets);
+
+      this->nodes = buildTree(cells, 0, nCells);
+    }
+
     ~BoundingVolumeHierarchy() = default;
 
     std::shared_ptr<Node>
@@ -111,7 +136,7 @@ namespace ttk {
       float minX, minY, minZ;
       float maxX, maxY, maxZ;
       minX = minY = minZ = std::numeric_limits<float>::max();
-      maxX = maxY = maxZ = std::numeric_limits<float>::min();
+      maxX = maxY = maxZ = std::numeric_limits<float>::lowest();
       for(size_t i = start; i < end; i++) {
         const Triangle &t = triangles[i];
         minX = std::min(t.m_minX, minX);
@@ -135,7 +160,7 @@ namespace ttk {
         float cminX, cminY, cminZ;
         float cmaxX, cmaxY, cmaxZ;
         cminX = cminY = cminZ = std::numeric_limits<float>::max();
-        cmaxX = cmaxY = cmaxZ = std::numeric_limits<float>::min();
+        cmaxX = cmaxY = cmaxZ = std::numeric_limits<float>::lowest();
         for(size_t i = start; i < end; i++) {
           const Triangle &t = triangles[i];
           cminX = std::min(t.m_centroid_x, cminX);
@@ -207,37 +232,132 @@ namespace ttk {
     int buildTriangleList(std::vector<Triangle> &triangles,
                           const float *coords,
                           const IT *connectivityList,
-                          const size_t &nTriangles) {
+                          const size_t &nTriangles,
+                          const IT *offsets = nullptr) {
       triangles.resize(nTriangles);
       for(size_t ti = 0; ti < nTriangles; ti++) {
 
-        const IT v1 = connectivityList[ti * 3 + 0] * 3;
-        const IT v2 = connectivityList[ti * 3 + 1] * 3;
-        const IT v3 = connectivityList[ti * 3 + 2] * 3;
+        const size_t begin = getCellBegin(ti, offsets);
+        const size_t end = getCellBegin(ti + 1, offsets);
 
-        const float &x1 = coords[v1 + 0];
-        const float &x2 = coords[v2 + 0];
-        const float &x3 = coords[v3 + 0];
+        float pMin[3], pMax[3], centroid[3];
+        for(int j = 0; j < 3; ++j) {
+          pMin[j] = pMax[j] = centroid[j]
+            = coords[connectivityList[begin] * 3 + j];
+          for(size_t i = begin + 1; i < end; ++i) {
+            const float x = coords[connectivityList[i] * 3 + j];
+            pMin[j] = std::min(pMin[j], x);
+            pMax[j] = std::max(pMax[j], x);
+            centroid[j] += x;
+          }
+          centroid[j] /= (end - begin);
+        }
 
-        const float &y1 = coords[v1 + 1];
-        const float &y2 = coords[v2 + 1];
-        const float &y3 = coords[v3 + 1];
-
-        const float &z1 = coords[v1 + 2];
-        const float &z2 = coords[v2 + 2];
-        const float &z3 = coords[v3 + 2];
-
-        const float pMin[3] = {std::min({x1, x2, x3}), std::min({y1, y2, y3}),
-                               std::min({z1, z2, z3})};
-        const float pMax[3] = {std::max({x1, x2, x3}), std::max({y1, y2, y3}),
-                               std::max({z1, z2, z3})};
-
-        triangles[ti].init(ti, findCentroid(x1, x2, x3),
-                           findCentroid(y1, y2, y3), findCentroid(z1, z2, z3),
-                           pMin, pMax);
+        triangles[ti].init(
+          ti, centroid[0], centroid[1], centroid[2], pMin, pMax);
       }
 
       return 1;
+    }
+
+    /**
+     * @brief Closest cell to a query point (see @ref getClosestCell)
+     */
+    struct ClosestCell {
+      /** Cell identifier (-1 if not found yet) */
+      int id{-1};
+      /** Closest point on the cell */
+      std::array<double, 3> point{};
+      /** Squared distance from the query point to the closest point */
+      double squaredDistance{std::numeric_limits<double>::max()};
+    };
+
+    /**
+     * @brief Find the closest cell to a point (exact Euclidean distance)
+     *
+     * In case of equality, the cell with the lowest identifier is selected.
+     *
+     * @param[in] p Query point
+     * @param[in] coords Vertex coordinates (as given to the constructor)
+     * @param[in] connectivityList Cell vertices (as given to the constructor)
+     * @param[in] offsets Cell offsets (as given to the constructor, nullptr
+     * for triangles)
+     * @param[in,out] closest Closest cell. If its identifier is valid in input
+     * (typically, the result for a nearby query point), it is used as an
+     * initial guess to speed up the search.
+     */
+    void getClosestCell(const float *p,
+                        const float *coords,
+                        const IT *connectivityList,
+                        const IT *offsets,
+                        ClosestCell &closest) const {
+
+      const double query[3] = {p[0], p[1], p[2]};
+
+      const auto processCell = [&](const int cellId) {
+        double vertices[4][3];
+        const double *verticesPtr[4]
+          = {vertices[0], vertices[1], vertices[2], vertices[3]};
+        const size_t begin = getCellBegin(cellId, offsets);
+        const int vertexNumber = getCellBegin(cellId + 1, offsets) - begin;
+        for(int i = 0; i < vertexNumber; ++i) {
+          for(int j = 0; j < 3; ++j) {
+            vertices[i][j] = coords[connectivityList[begin + i] * 3 + j];
+          }
+        }
+        std::array<double, 3> point{};
+        const double dist = ttk::Geometry::projectOnSimplex(
+          query, verticesPtr, vertexNumber, point.data());
+        if(dist < closest.squaredDistance
+           || (dist == closest.squaredDistance && cellId < closest.id)) {
+          closest.id = cellId;
+          closest.point = point;
+          closest.squaredDistance = dist;
+        }
+      };
+
+      const auto distanceToNode = [&query](const Node *const n) {
+        const double dx
+          = std::max({n->m_minX - query[0], query[0] - n->m_maxX, 0.0});
+        const double dy
+          = std::max({n->m_minY - query[1], query[1] - n->m_maxY, 0.0});
+        const double dz
+          = std::max({n->m_minZ - query[2], query[2] - n->m_maxZ, 0.0});
+        return dx * dx + dy * dy + dz * dz;
+      };
+
+      closest.squaredDistance = std::numeric_limits<double>::max();
+      if(closest.id != -1) {
+        processCell(closest.id);
+      }
+
+      // the tree is balanced: its depth is at most the number of bits of size_t
+      std::array<std::pair<const Node *, double>, 128> stack;
+      size_t stackSize = 0;
+      stack[stackSize++] = {nodes.get(), distanceToNode(nodes.get())};
+
+      while(stackSize > 0) {
+        const auto [node, nodeDistance] = stack[--stackSize];
+        if(nodeDistance > closest.squaredDistance) {
+          continue;
+        }
+        if(node->numTriangles > 0) {
+          for(const auto cellId : node->indices) {
+            processCell(cellId);
+          }
+          continue;
+        }
+        std::pair<const Node *, double> nearChild{
+          node->m_left.get(), distanceToNode(node->m_left.get())};
+        std::pair<const Node *, double> farChild{
+          node->m_right.get(), distanceToNode(node->m_right.get())};
+        if(farChild.second < nearChild.second) {
+          std::swap(nearChild, farChild);
+        }
+        // process the nearest child first
+        stack[stackSize++] = farChild;
+        stack[stackSize++] = nearChild;
+      }
     }
 
     bool MollerTrumbore(Ray &ray,
@@ -404,8 +524,10 @@ namespace ttk {
 
   private:
     std::shared_ptr<Node> nodes;
-    float findCentroid(const float &v1, const float &v2, const float &v3) {
-      return (v1 + v2 + v3) / 3;
+    // position of the first vertex of a cell in the connectivity list
+    // (triangles if no offset is provided)
+    inline size_t getCellBegin(const size_t cellId, const IT *offsets) const {
+      return offsets != nullptr ? offsets[cellId] : 3 * cellId;
     }
   };
 } // namespace ttk

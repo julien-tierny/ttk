@@ -1,6 +1,7 @@
 ## TTK - ChangeLog
 =
 ### dev
+- Distance fields to arbitrary geometries (points, curves, surfaces)
 
 ### 1.4.0
 - Cycle-aware dimensionality reduction (TopoAE++, IEEE TVCG 2026)

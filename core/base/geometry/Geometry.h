@@ -504,6 +504,27 @@ namespace ttk {
     void projectOnEdge(const T *p, const T *a, const T *b, T *out);
 
     /**
+     * @brief Compute the closest point of a simplex to a given point
+     *
+     * Contrary to @ref projectOnTrianglePlane and @ref projectOnEdge, the
+     * output is guaranteed to lie on the simplex. Degenerate simplices are
+     * supported.
+     *
+     * @param[in] p Point to be projected
+     * @param[in] vertices Pointers to the coordinates of the simplex vertices
+     * @param[in] vertexNumber Number of vertices of the simplex (1: vertex,
+     * 2: edge, 3: triangle, 4: tetrahedron)
+     * @param[out] out Closest point
+     * @return Squared distance between @p p and @p out (negative value if
+     * @p vertexNumber is not supported)
+     */
+    template <typename T>
+    T projectOnSimplex(const T *p,
+                       const T *const *vertices,
+                       const int vertexNumber,
+                       T *out);
+
+    /**
      * @brief Compute normal vector to triangle
      *
      * @param[in] a First triangle vertex coordinates

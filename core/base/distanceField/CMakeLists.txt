@@ -4,6 +4,8 @@ ttk_add_base_library(distanceField
   HEADERS
     DistanceField.h
   DEPENDS
+    boundingVolumeHierarchy
     dijkstra
+    geometry
     triangulation
     )

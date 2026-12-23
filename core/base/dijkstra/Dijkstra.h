@@ -3,10 +3,12 @@
 #include <Geometry.h>
 #include <Triangulation.h>
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <limits>
 #include <queue>
+#include <tuple>
 
 namespace ttk {
   namespace Dijkstra {
@@ -106,6 +108,92 @@ namespace ttk {
             }
             pq.push(std::make_pair(outputDists[neigh], neigh));
           }
+        }
+      }
+
+      return 0;
+    }
+
+    /**
+     * @brief Seed for @ref multiSourceShortestPath
+     */
+    template <typename T>
+    struct Seed {
+      /** Seed vertex */
+      SimplexId vertex;
+      /** Initial distance at the seed vertex */
+      T distance;
+      /** Label propagated from the seed (non-negative) */
+      SimplexId label;
+    };
+
+    /**
+     * @brief Compute the shortest paths to the closest seed, with a single
+     * traversal of the triangulation
+     *
+     * In case of equality between several seeds, the lowest label is selected.
+     *
+     * @param[in] seeds Seeds (several seeds can share the same vertex or the
+     * same label)
+     * @param[in] triangulation Access to neighbor vertices
+     * @param[out] outputDists Distance to the closest seed for every mesh
+     * vertex (pre-allocated, infinity for unreachable vertices)
+     * @param[out] outputLabels Label of the closest seed for every mesh vertex
+     * (pre-allocated, -1 for unreachable vertices)
+     *
+     * @return 0 in case of success
+     */
+    template <typename T,
+              typename triangulationType = ttk::AbstractTriangulation>
+    int multiSourceShortestPath(const std::vector<Seed<T>> &seeds,
+                                const triangulationType &triangulation,
+                                T *const outputDists,
+                                SimplexId *const outputLabels) {
+
+      const SimplexId vertexNumber = triangulation.getNumberOfVertices();
+      std::fill(outputDists, outputDists + vertexNumber,
+                std::numeric_limits<T>::infinity());
+      std::fill(outputLabels, outputLabels + vertexNumber, -1);
+
+      // (distance, label, vertex)
+      using pq_t = std::tuple<T, SimplexId, SimplexId>;
+      std::priority_queue<pq_t, std::vector<pq_t>, std::greater<pq_t>> pq;
+
+      const auto update = [&](const SimplexId vertex, const T dist,
+                              const SimplexId label) {
+        if(dist < outputDists[vertex]
+           || (dist == outputDists[vertex] && label < outputLabels[vertex])) {
+          outputDists[vertex] = dist;
+          outputLabels[vertex] = label;
+          pq.emplace(dist, label, vertex);
+        }
+      };
+
+      for(const auto &seed : seeds) {
+        update(seed.vertex, seed.distance, seed.label);
+      }
+
+      while(!pq.empty()) {
+        const auto [dist, label, vert] = pq.top();
+        pq.pop();
+
+        // skip outdated entries
+        if(dist != outputDists[vert] || label != outputLabels[vert]) {
+          continue;
+        }
+
+        std::array<float, 3> vCoords{};
+        triangulation.getVertexPoint(vert, vCoords[0], vCoords[1], vCoords[2]);
+
+        const auto nneigh = triangulation.getVertexNeighborNumber(vert);
+        for(SimplexId i = 0; i < nneigh; i++) {
+          SimplexId neigh{};
+          triangulation.getVertexNeighbor(vert, i, neigh);
+          std::array<float, 3> nCoords{};
+          triangulation.getVertexPoint(
+            neigh, nCoords[0], nCoords[1], nCoords[2]);
+          const T distVN = Geometry::distance(vCoords.data(), nCoords.data());
+          update(neigh, dist + distVN, label);
         }
       }
 

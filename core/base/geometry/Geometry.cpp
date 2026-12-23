@@ -589,6 +589,109 @@ void Geometry::projectOnEdge(const T *p, const T *a, const T *b, T *out) {
 }
 
 template <typename T>
+T Geometry::projectOnSimplex(const T *p,
+                             const T *const *vertices,
+                             const int vertexNumber,
+                             T *out) {
+
+  const T *const a = vertices[0];
+  std::array<T, 3> ap{};
+  subtractVectors(a, p, ap.data());
+
+  const auto squaredDistance = [p, out]() {
+    std::array<T, 3> diff{};
+    subtractVectors(p, out, diff.data());
+    return dotProduct(diff.data(), diff.data());
+  };
+
+  // closest point among the faces of the simplex
+  const auto projectOnFaces = [&]() {
+    T minDistance{-1};
+    std::array<T, 3> closest{};
+    for(int i = 0; i < vertexNumber; ++i) {
+      std::array<const T *, 3> face{};
+      for(int j = 0, k = 0; j < vertexNumber; ++j) {
+        if(j != i) {
+          face[k++] = vertices[j];
+        }
+      }
+      const T dist
+        = projectOnSimplex(p, face.data(), vertexNumber - 1, closest.data());
+      if(i == 0 || dist < minDistance) {
+        minDistance = dist;
+        std::copy(closest.begin(), closest.end(), out);
+      }
+    }
+    return minDistance;
+  };
+
+  if(vertexNumber == 1) {
+    std::copy(a, a + 3, out);
+    return squaredDistance();
+  }
+
+  std::array<T, 3> ab{};
+  subtractVectors(a, vertices[1], ab.data());
+
+  if(vertexNumber == 2) {
+    const T length = dotProduct(ab.data(), ab.data());
+    const T t
+      = length > 0
+          ? std::min(
+              std::max(dotProduct(ap.data(), ab.data()) / length, T{0}), T{1})
+          : T{0};
+    for(int i = 0; i < 3; ++i) {
+      out[i] = a[i] + t * ab[i];
+    }
+    return squaredDistance();
+  }
+
+  std::array<T, 3> ac{};
+  subtractVectors(a, vertices[2], ac.data());
+  std::array<T, 3> normal{}, tmp{};
+  crossProduct(ab.data(), ac.data(), normal.data());
+
+  if(vertexNumber == 3) {
+    const T area = dotProduct(normal.data(), normal.data());
+    if(area > 0) {
+      // barycentric coordinates of the projection on the triangle plane
+      crossProduct(ap.data(), ac.data(), tmp.data());
+      const T v = dotProduct(tmp.data(), normal.data()) / area;
+      crossProduct(ab.data(), ap.data(), tmp.data());
+      const T w = dotProduct(tmp.data(), normal.data()) / area;
+      if(v >= 0 && w >= 0 && v + w <= 1) {
+        for(int i = 0; i < 3; ++i) {
+          out[i] = a[i] + v * ab[i] + w * ac[i];
+        }
+        return squaredDistance();
+      }
+    }
+    return projectOnFaces();
+  }
+
+  if(vertexNumber == 4) {
+    std::array<T, 3> ad{};
+    subtractVectors(a, vertices[3], ad.data());
+    const T volume = dotProduct(normal.data(), ad.data());
+    if(volume != 0) {
+      // barycentric coordinates of the point
+      const T w = dotProduct(normal.data(), ap.data()) / volume;
+      crossProduct(ac.data(), ad.data(), tmp.data());
+      const T u = dotProduct(tmp.data(), ap.data()) / volume;
+      crossProduct(ad.data(), ab.data(), tmp.data());
+      const T v = dotProduct(tmp.data(), ap.data()) / volume;
+      if(u >= 0 && v >= 0 && w >= 0 && u + v + w <= 1) {
+        std::copy(p, p + 3, out);
+        return T{0};
+      }
+    }
+    return projectOnFaces();
+  }
+
+  return T{-1};
+}
+
+template <typename T>
 void Geometry::computeTriangleNormal(const T *a,
                                      const T *b,
                                      const T *c,
@@ -919,6 +1022,8 @@ void Geometry::transposeMatrix(const std::vector<std::vector<T>> &a,
     TYPE const *, TYPE const *, TYPE const *, TYPE *);                         \
   template void Geometry::projectOnEdge<TYPE>(                                 \
     TYPE const *, TYPE const *, TYPE const *, TYPE *);                         \
+  template TYPE Geometry::projectOnSimplex<TYPE>(                              \
+    TYPE const *, TYPE const *const *, int const, TYPE *);                     \
   template void Geometry::computeTriangleNormal<TYPE>(                         \
     TYPE const *, TYPE const *, TYPE const *, TYPE *);                         \
   template int Geometry::subtractVectors<TYPE>(                                \

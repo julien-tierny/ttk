@@ -8,9 +8,20 @@
       <Documentation
         long_help="TTK plugin for distance field computations."
         short_help="TTK plugin for distance field computations.">
-        This plugin takes a list of sources (a set of points with their global
-identifiers attached to them) and produces a distance field to the closest
-source.
+        This plugin takes a list of sources and produces a distance field to the
+closest source.
+
+The correspondence between the sources and the input geometry is given by a
+vertex identifier field on the sources. If this field is not present, the
+distance to the geometry of the sources (points, curves, surfaces, etc.) is
+considered instead.
+
+If the input geometry is a regular grid (vtkImageData), Euclidean distances
+are computed (periodic boundaries are not taken into account). Otherwise,
+geodesic distances are approximated by shortest paths along the edges of the
+input geometry. In that case, if there is no vertex identifier field, each
+vertex of the sources is first projected to its closest point on the input
+geometry (coarse curves or surfaces should thus be subdivided beforehand).
 
 Related publication: "A note on two problems in connexion with graphs",
 Edsger W. Dijkstra, Numerische Mathematik, 1959.
@@ -52,7 +63,8 @@ Edsger W. Dijkstra, Numerische Mathematik, 1959.
           <Property name="Sources" function="FieldDataSelection" />
         </InputArrayDomain>
         <Documentation>
-          Sources for the distance fields.
+          Sources for the distance fields (points, curves, surfaces, etc.),
+          optionally with a vertex identifier field.
         </Documentation>
       </InputProperty>
 
@@ -92,7 +104,8 @@ Edsger W. Dijkstra, Numerische Mathematik, 1959.
             value="1" />
         </Hints>
         <Documentation>
-          Select the vertex identifier scalar field in the sources.
+          Select the vertex identifier scalar field in the sources. If there is
+          no such field, the geometry of the sources is used instead.
         </Documentation>
       </StringVectorProperty>
 
